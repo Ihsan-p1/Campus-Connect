@@ -286,7 +286,11 @@ fun ModernPostCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "${post.likedBy.size}",
+                        // voteCount, not likedBy.size: the like transaction maintains
+                        // voteCount, and PostCard already renders that. Showing the two
+                        // different fields made the same post display different totals
+                        // on Home and on Search.
+                        text = "${post.voteCount}",
                         style = MaterialTheme.typography.bodySmall,
                         color = likeColor,
                         fontWeight = FontWeight.Medium

@@ -76,6 +76,8 @@ fun SearchScreen(
     val users by homeViewModel.allUsersInUni.collectAsState()
     val groups by homeViewModel.allGroupsInUni.collectAsState()
     val searchText by homeViewModel.searchText.collectAsState()
+    val currentUser by homeViewModel.currentUserData.collectAsState()
+    val savedPostIds = currentUser?.savedPostIds.orEmpty()
     val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
 
     // Dialog States
@@ -238,8 +240,8 @@ fun SearchScreen(
                                     currentUserId = currentUserId,
                                     onLikeClick = { homeViewModel.toggleLike(it) },
                                     onCommentClick = { onPostClick(it.postId) },
-                                    isBookmarked = false,
-                                    onBookmarkClick = { /* TODO */ },
+                                    isBookmarked = savedPostIds.contains(post.postId),
+                                    onBookmarkClick = { homeViewModel.toggleBookmark(it) },
                                     onEditClick = {
                                         editPostText = it.text
                                         showEditPostDialog = it

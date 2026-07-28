@@ -24,6 +24,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.campusconnect1.data.model.Campuses
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,23 +46,7 @@ fun RegisterScreen(
     val authState by authViewModel.authResult.collectAsState()
     val context = LocalContext.current
 
-    val universities = listOf(
-        "UI" to "🎓 Universitas Indonesia",
-        "ITB" to "🏗️ Institut Teknologi Bandung",
-        "UGM" to "⚡ Universitas Gadjah Mada",
-        "IPB" to "🌾 IPB University",
-        "UNAIR" to "🏥 Universitas Airlangga",
-        "ITS" to "🚀 Institut Teknologi Sepuluh Nopember",
-        "UNDIP" to "📚 Universitas Diponegoro",
-        "UNPAD" to "🌟 Universitas Padjadjaran",
-        "PU" to "🎓 President University"
-    )
-
-    // Filter logic
-    val filteredUniversities = universities.filter {
-        it.second.contains(searchQuery, ignoreCase = true) ||
-        it.first.contains(searchQuery, ignoreCase = true)
-    }
+    val filteredCampuses = Campuses.search(searchQuery)
 
     LaunchedEffect(authState) {
         when (authState.state) {
@@ -193,13 +178,23 @@ fun RegisterScreen(
                             value = searchQuery,
                             onValueChange = {
                                 searchQuery = it
+                                // Typing invalidates an earlier pick, otherwise the form
+                                // could submit a campus that no longer matches the text.
+                                universityId = ""
                                 showUniversityDropdown = true
                             },
-                            readOnly = false, // Allow typing
                             label = { Text("University") },
                             leadingIcon = { Icon(Icons.Default.School, null) },
                             trailingIcon = {
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = showUniversityDropdown)
+                            },
+                            // Typing a valid name without tapping a suggestion left the
+                            // Register button disabled with nothing explaining why.
+                            isError = searchQuery.isNotBlank() && universityId.isBlank(),
+                            supportingText = if (searchQuery.isNotBlank() && universityId.isBlank()) {
+                                { Text("Pilih kampus dari daftar yang muncul") }
+                            } else {
+                                null
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -209,18 +204,18 @@ fun RegisterScreen(
                         )
                         
                         // Only show menu if there are matches
-                        if (filteredUniversities.isNotEmpty()) {
+                        if (filteredCampuses.isNotEmpty()) {
                             ExposedDropdownMenu(
                                 expanded = showUniversityDropdown,
                                 onDismissRequest = { showUniversityDropdown = false },
                                 modifier = Modifier.heightIn(max = 300.dp)
                             ) {
-                                filteredUniversities.forEach { (id, name) ->
+                                filteredCampuses.forEach { campus ->
                                     DropdownMenuItem(
-                                        text = { Text(name) },
+                                        text = { Text(campus.label) },
                                         onClick = {
-                                            universityId = id
-                                            searchQuery = name // Set text to selected name
+                                            universityId = campus.id
+                                            searchQuery = campus.label
                                             showUniversityDropdown = false
                                         }
                                     )

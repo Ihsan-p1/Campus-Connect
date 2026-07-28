@@ -40,6 +40,8 @@ fun GroupFeedScreen(
     val posts by viewModel.groupPosts.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val canPost by homeViewModel.canPost.collectAsState()
+    val currentUser by homeViewModel.currentUserData.collectAsState()
+    val savedPostIds = currentUser?.savedPostIds.orEmpty()
 
     val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
 
@@ -199,8 +201,8 @@ fun GroupFeedScreen(
                                 currentUserId = currentUserId,
                                 onLikeClick = { homeViewModel.toggleLike(it) },
                                 onCommentClick = { onPostClick(it.postId) },
-                                isBookmarked = false,
-                                onBookmarkClick = { /* TODO */ },
+                                isBookmarked = savedPostIds.contains(post.postId),
+                                onBookmarkClick = { homeViewModel.toggleBookmark(it) },
                                 onEditClick = {
                                     editPostText = it.text
                                     showEditPostDialog = it

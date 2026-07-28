@@ -58,6 +58,13 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 val isAuthorVerified = userDoc.getBoolean("verified") ?: false
                 if (!isAuthorVerified) throw IllegalStateException("Account not verified.")
 
+                // PostCard renders its group badge from groupName, which nothing ever
+                // populated, so posts made inside a group never showed one. Denormalise
+                // it at write time rather than joining on every render.
+                val groupName = groupId?.let { id ->
+                    firestore.collection("groups").document(id).get().await().getString("name")
+                }
+
                 // A failed upload must not silently drop the image, so treat it as fatal.
                 val imageUrl = imageUri?.let { uri ->
                     CloudinaryUploader.upload(
@@ -83,6 +90,7 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                     commentCount = 0,
                     likedBy = emptyList(),
                     groupId = groupId,
+                    groupName = groupName,
                     tags = tags
                 )
 

@@ -3,6 +3,7 @@ package com.example.campusconnect1.presentation.home
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.campusconnect1.data.model.Campuses
 import com.example.campusconnect1.data.model.Group
 import com.example.campusconnect1.data.model.Post
 import com.example.campusconnect1.data.model.User
@@ -25,7 +26,6 @@ class HomeViewModel : ViewModel() {
     private val firestore = FirebaseFirestore.getInstance()
     private val auth = FirebaseAuth.getInstance()
 
-    // ✅ FIX: Track listeners for cleanup
     private val listenerRegistrations = mutableListOf<ListenerRegistration>()
 
     // Main Post List (Pagination supported)
@@ -35,13 +35,12 @@ class HomeViewModel : ViewModel() {
     // Pagination State
     private var lastVisibleDocument: DocumentSnapshot? = null
     private var isLastPage = false
-    private val PAGE_SIZE = 10L
 
     // State Search & Filter
     private val _searchText = MutableStateFlow("")
     val searchText: StateFlow<String> = _searchText.asStateFlow()
 
-    private val _selectedCategoryFilter = MutableStateFlow("All")
+    private val _selectedCategoryFilter = MutableStateFlow(CATEGORY_ALL)
     val selectedCategoryFilter: StateFlow<String> = _selectedCategoryFilter.asStateFlow()
 
     private val _currentUserData = MutableStateFlow<User?>(null)
@@ -50,7 +49,7 @@ class HomeViewModel : ViewModel() {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    private val _currentViewUniversity = MutableStateFlow("Loading...")
+    private val _currentViewUniversity = MutableStateFlow(UNIVERSITY_LOADING)
     val currentViewUniversity: StateFlow<String> = _currentViewUniversity.asStateFlow()
 
     private val _canPost = MutableStateFlow(false)
@@ -60,7 +59,9 @@ class HomeViewModel : ViewModel() {
     val currentSortType: StateFlow<SortType> = _currentSortType.asStateFlow()
 
     private var myUniversityId: String = ""
-    val availableUniversities = listOf("ITB", "UI", "UGM", "ITS", "IPB", "UNAIR", "UNDIP", "UNPAD", "TELKOMU", "PU", "UNSRI")
+
+    /** Shared with the registration form so the two lists cannot drift apart again. */
+    val availableUniversities = Campuses.IDS
 
     // --- Tag State ---
     private val _tags = MutableStateFlow(listOf("#BeasiswaLPDP", "#InfoMagang", "#UjianTengahSemester", "#CampusLife", "#EventCampus", "#KarirTech"))
@@ -81,11 +82,10 @@ class HomeViewModel : ViewModel() {
     private fun startListeningToUser() {
         val userId = auth.currentUser?.uid ?: return
         
-        // ✅ FIX: Track listener for cleanup
         val userListener = firestore.collection("users").document(userId)
             .addSnapshotListener { document, error ->
                 if (error != null) {
-                    Log.e("HomeViewModel", "User listener error", error)
+                    Log.e(TAG, "User listener error", error)
                     return@addSnapshotListener
                 }
                 if (document != null && document.exists()) {
@@ -94,12 +94,13 @@ class HomeViewModel : ViewModel() {
 
                     if (myUniversityId.isEmpty()) {
                         myUniversityId = user?.universityId ?: ""
-                        Log.d("HomeViewModel", "User university: $myUniversityId")
+                        Log.d(TAG, "User university: $myUniversityId")
                         switchCampus(myUniversityId)
                     }
                 } else {
-                    // ⚠️ User document missing - should NOT happen after registration
-                    Log.e("HomeViewModel", "User document not found for $userId!")
+                    // Registration always writes this document; a miss means the
+                    // account is in a state the user cannot repair from inside the app.
+                    Log.e(TAG, "User document not found for $userId!")
                 }
             }
         listenerRegistrations.add(userListener)
@@ -165,73 +166,76 @@ class HomeViewModel : ViewModel() {
             _isLoading.value = true
             try {
                 val universityId = _currentViewUniversity.value
-                if (universityId == "Loading...") {
-                    _isLoading.value = false
-                    return@launch
-                }
+                if (universityId == UNIVERSITY_LOADING) return@launch
 
-                var query = firestore.collection("posts")
-                    .whereEqualTo("universityId", universityId)
+                val collected = mutableListOf<Post>()
 
-                // 1. Server-side Category Filter
-                if (_selectedCategoryFilter.value != "All") {
-                    query = query.whereEqualTo("category", _selectedCategoryFilter.value)
-                }
+                // Search and tag filtering happen on the client, after the server has
+                // already applied limit(PAGE_SIZE). A page can therefore filter down to
+                // nothing while more matches sit on the next page, which looked to the
+                // user like "no results". Keep pulling pages until something matches.
+                var pagesScanned = 0
+                while (collected.isEmpty() && !isLastPage && pagesScanned < MAX_PAGES_PER_LOAD) {
+                    pagesScanned++
 
-                // 2. Sorting
-                val orderByField = if (_currentSortType.value == SortType.POPULAR) "voteCount" else "timestamp"
-                query = query.orderBy(orderByField, Query.Direction.DESCENDING)
-
-                // 3. Pagination
-                if (lastVisibleDocument != null && !reset) {
-                    query = query.startAfter(lastVisibleDocument!!)
-                }
-
-                query = query.limit(PAGE_SIZE)
-
-                val snapshot = query.get().await()
-
-                if (!snapshot.isEmpty) {
-                    val newPosts = snapshot.toObjects(Post::class.java)
-                    lastVisibleDocument = snapshot.documents.lastOrNull()
-                    
-                    if (newPosts.size < PAGE_SIZE) {
+                    val snapshot = buildFeedQuery(universityId).get().await()
+                    if (snapshot.isEmpty) {
                         isLastPage = true
+                        break
                     }
 
-                    // Client-side Search & Tag Filter
-                    val searchText = _searchText.value
-                    val selectedTag = _selectedTag.value
+                    val page = snapshot.toObjects(Post::class.java)
+                    lastVisibleDocument = snapshot.documents.lastOrNull()
+                    // Measured against the raw page, not the filtered one: a short page
+                    // is what tells us the collection is exhausted.
+                    if (page.size < PAGE_SIZE) isLastPage = true
 
-                    val filteredBatch = newPosts.filter { post ->
-                        val matchesSearch = if (searchText.isNotBlank()) {
-                            post.text.contains(searchText, ignoreCase = true) || 
-                            post.authorName.contains(searchText, ignoreCase = true)
-                        } else true
-
-                        val matchesTag = if (selectedTag != null) {
-                            val tagClean = selectedTag.removePrefix("#")
-                            post.tags.any { it.contains(tagClean, ignoreCase = true) } ||
-                            post.text.contains(tagClean, ignoreCase = true)
-                        } else true
-
-                        matchesSearch && matchesTag
-                    }
-
-                    if (reset) {
-                        _posts.value = filteredBatch
-                    } else {
-                        _posts.value = _posts.value + filteredBatch
-                    }
-                } else {
-                    isLastPage = true
+                    collected += page.filter(::matchesClientFilters)
                 }
 
+                _posts.value = if (reset) collected else _posts.value + collected
             } catch (e: Exception) {
-                Log.e("HomeViewModel", "Error loading posts", e)
+                Log.e(TAG, "Could not load posts", e)
+            } finally {
+                _isLoading.value = false
             }
-            _isLoading.value = false
         }
+    }
+
+    private fun buildFeedQuery(universityId: String): Query {
+        var query: Query = firestore.collection("posts")
+            .whereEqualTo("universityId", universityId)
+
+        if (_selectedCategoryFilter.value != CATEGORY_ALL) {
+            query = query.whereEqualTo("category", _selectedCategoryFilter.value)
+        }
+
+        val orderByField = if (_currentSortType.value == SortType.POPULAR) "voteCount" else "timestamp"
+        query = query.orderBy(orderByField, Query.Direction.DESCENDING)
+
+        lastVisibleDocument?.let { query = query.startAfter(it) }
+
+        return query.limit(PAGE_SIZE)
+    }
+
+    /**
+     * Substring matching over the posts already fetched. This is not real search — it
+     * cannot see posts that have not been paged in yet. Server-side full-text search
+     * is the proper fix and is on the roadmap.
+     */
+    private fun matchesClientFilters(post: Post): Boolean {
+        val searchText = _searchText.value
+        val matchesSearch = searchText.isBlank() ||
+            post.title.contains(searchText, ignoreCase = true) ||
+            post.text.contains(searchText, ignoreCase = true) ||
+            post.authorName.contains(searchText, ignoreCase = true)
+
+        val tag = _selectedTag.value?.removePrefix("#")
+        val matchesTag = tag == null ||
+            post.tags.any { it.contains(tag, ignoreCase = true) } ||
+            post.text.contains(tag, ignoreCase = true)
+
+        return matchesSearch && matchesTag
     }
 
     fun loadMorePosts() {
@@ -325,21 +329,69 @@ class HomeViewModel : ViewModel() {
     private val _allGroupsInUni = MutableStateFlow<List<Group>>(emptyList())
     val allGroupsInUni: StateFlow<List<Group>> = _allGroupsInUni.asStateFlow()
 
+    /** Campus whose directory is currently loaded, so a repeat call is a no-op. */
+    private var directoryUniversityId: String? = null
+
+    /**
+     * Backs the people and groups tabs in search.
+     *
+     * SearchScreen calls this from an effect, so it can fire more than once for the
+     * same campus. Both listeners used to be created every time and never removed,
+     * leaving a new pair attached on each visit.
+     */
     fun fetchAllUsersAndGroups(universityId: String) {
-        firestore.collection("users").whereEqualTo("universityId", universityId)
-            .addSnapshotListener { snapshot, _ ->
+        if (universityId.isBlank() || universityId == directoryUniversityId) return
+        directoryUniversityId = universityId
+
+        listenerRegistrations += firestore.collection("users")
+            .whereEqualTo("universityId", universityId)
+            // Unbounded before this: every user on campus was downloaded and kept in
+            // memory. A cap keeps reads predictable until search moves server-side.
+            .limit(DIRECTORY_LIMIT)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "Directory (users) listener failed", error)
+                    return@addSnapshotListener
+                }
                 if (snapshot != null) _allUsersInUni.value = snapshot.toObjects(User::class.java)
             }
-        firestore.collection("groups").whereEqualTo("universityId", universityId)
-            .addSnapshotListener { snapshot, _ ->
+
+        listenerRegistrations += firestore.collection("groups")
+            .whereEqualTo("universityId", universityId)
+            .limit(DIRECTORY_LIMIT)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "Directory (groups) listener failed", error)
+                    return@addSnapshotListener
+                }
                 if (snapshot != null) _allGroupsInUni.value = snapshot.toObjects(Group::class.java)
             }
     }
 
-    // ✅ FIX: Cleanup listeners to prevent memory leak
     override fun onCleared() {
         listenerRegistrations.forEach { it.remove() }
         listenerRegistrations.clear()
+        directoryUniversityId = null
         super.onCleared()
+    }
+
+    private companion object {
+        const val TAG = "HomeViewModel"
+
+        const val PAGE_SIZE = 10L
+        const val CATEGORY_ALL = "All"
+
+        /** Placeholder shown until the signed-in user's campus resolves. */
+        const val UNIVERSITY_LOADING = "Loading..."
+
+        /**
+         * Upper bound on how many pages one load() will scan looking for a client-side
+         * filter match. Without it a rare search term could walk the entire collection
+         * in a single call.
+         */
+        const val MAX_PAGES_PER_LOAD = 5
+
+        /** Cap on the people/groups directory fetched for search. */
+        const val DIRECTORY_LIMIT = 100L
     }
 }
