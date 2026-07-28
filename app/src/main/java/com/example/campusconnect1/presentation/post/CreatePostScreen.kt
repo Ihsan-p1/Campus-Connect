@@ -98,7 +98,14 @@ fun CreatePostScreen(
                 actions = {
                     TextButton(
                         onClick = {
-                            viewModel.createPost(context, title, text, imageUri, selectedCategory, groupId)
+                            viewModel.createPost(
+                                title = title,
+                                text = text,
+                                imageUri = imageUri,
+                                category = selectedCategory,
+                                groupId = groupId,
+                                tags = tags
+                            )
                         },
                         enabled = title.isNotEmpty() && text.isNotEmpty() && postState !is PostState.Loading
                     ) {

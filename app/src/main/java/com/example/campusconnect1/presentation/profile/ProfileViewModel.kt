@@ -1,28 +1,26 @@
 package com.example.campusconnect1.presentation.profile
 
 import android.app.Application
-import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.cloudinary.android.MediaManager
-import com.cloudinary.android.callback.ErrorInfo
-import com.cloudinary.android.callback.UploadCallback
-import com.example.campusconnect1.BuildConfig
 import com.example.campusconnect1.data.model.Post
 import com.example.campusconnect1.data.model.User
+import com.example.campusconnect1.data.remote.CloudinaryUploader
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.io.File
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 class ProfileViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -47,28 +45,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
-    private val cloudinaryConfig = hashMapOf(
-        "cloud_name" to BuildConfig.CLOUDINARY_CLOUD_NAME,
-        "api_key" to BuildConfig.CLOUDINARY_API_KEY,
-        "api_secret" to BuildConfig.CLOUDINARY_API_SECRET
-    )
-
     init {
-        // Initialize Cloudinary if not already initialized
-        try {
-            MediaManager.get()
-        } catch (e: Exception) {
-            // Not initialized yet
-            if (BuildConfig.CLOUDINARY_CLOUD_NAME.isNotEmpty()) {
-                try {
-                    MediaManager.init(getApplication(), cloudinaryConfig)
-                    Log.d("ProfileViewModel", "✅ Cloudinary initialized")
-                } catch (e: Exception) {
-                    Log.e("ProfileViewModel", "❌ Cloudinary init failed", e)
-                }
-            }
-        }
-        
         loadUserProfileAndSavedPosts()
         loadMyPosts()
     }
@@ -76,9 +53,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     fun loadUserProfileAndSavedPosts() {
         val userId = auth.currentUser?.uid
         
-        // ✅ FIX: Clear stale data immediately
         if (userId == null) {
-            Log.e("ProfileViewModel", "No authenticated user!")
             _userProfile.value = null
             _savedPosts.value = emptyList()
             _isLoading.value = false
@@ -92,7 +67,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null) {
                             _errorMessage.value = "Gagal memuat profil: ${error.message}"
-                            Log.e("ProfileViewModel", "Error loading profile", error)
+                            Log.e(TAG, "Error loading profile", error)
                             _isLoading.value = false
                             return@addSnapshotListener
                         }
@@ -100,10 +75,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         if (snapshot != null && snapshot.exists()) {
                             val user = snapshot.toObject(User::class.java)
                             _userProfile.value = user
-                            Log.d("ProfileViewModel", "✅ Loaded profile for: ${user?.email}")
 
                             val savedIds = user?.savedPostIds?.filter { it.isNotBlank() } ?: emptyList()
-
                             if (savedIds.isNotEmpty()) {
                                 fetchSavedPosts(savedIds)
                             } else {
@@ -111,17 +84,17 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                             }
                             _isLoading.value = false
                         } else {
-                            // ⚠️ User document missing - should NOT happen after registration
-                            Log.e("ProfileViewModel", "User document not found for $userId!")
+                            // Registration always writes this document, so a miss means
+                            // the account is in a broken state the user cannot fix in-app.
+                            Log.e(TAG, "User document not found for $userId!")
                             _errorMessage.value = "Profile tidak ditemukan. Silahkan logout dan login kembali."
                             _isLoading.value = false
                         }
                     }
-                // Store listener for cleanup
                 listenerRegistrations.add(userListener)
             } catch (e: Exception) {
                 _errorMessage.value = "Terjadi kesalahan saat memuat profil"
-                Log.e("ProfileViewModel", "Error loading profile", e)
+                Log.e(TAG, "Error loading profile", e)
                 _isLoading.value = false
             }
         }
@@ -139,7 +112,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     .whereEqualTo("authorId", userId)
                     .addSnapshotListener { snapshot, error ->
                         if (error != null) {
-                            Log.e("ProfileViewModel", "Error loading my posts", error)
+                            Log.e(TAG, "Error loading my posts", error)
                             return@addSnapshotListener
                         }
                         if (snapshot != null) {
@@ -149,7 +122,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 listenerRegistrations.add(myPostsListener)
             } catch (e: Exception) {
-                Log.e("ProfileViewModel", "Error loading my posts", e)
+                Log.e(TAG, "Error loading my posts", e)
             }
         }
     }
@@ -157,14 +130,30 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private fun fetchSavedPosts(postIds: List<String>) {
         viewModelScope.launch {
             try {
-                val savedPostsList = mutableListOf<Post>()
-                postIds.forEach { postId ->
-                    val post = firestore.collection("posts").document(postId).get().await()
-                    post.toObject(Post::class.java)?.let { savedPostsList.add(it) }
+                // Fetching one document at a time cost one sequential round trip per
+                // bookmark. whereIn takes up to ten ids at once, and the chunks can run
+                // concurrently, so 20 bookmarks go from 20 round trips to 2.
+                val posts = coroutineScope {
+                    postIds.chunked(FIRESTORE_IN_LIMIT)
+                        .map { chunk ->
+                            async {
+                                firestore.collection("posts")
+                                    .whereIn(FieldPath.documentId(), chunk)
+                                    .get()
+                                    .await()
+                                    .toObjects(Post::class.java)
+                            }
+                        }
+                        .awaitAll()
+                        .flatten()
                 }
-                _savedPosts.value = savedPostsList
+
+                // whereIn returns documents in arbitrary order, so restore the order the
+                // ids were saved in. Deleted posts simply drop out.
+                val postsById = posts.associateBy { it.postId }
+                _savedPosts.value = postIds.mapNotNull(postsById::get)
             } catch (e: Exception) {
-                Log.e("ProfileViewModel", "Error fetching saved posts", e)
+                Log.e(TAG, "Could not load saved posts", e)
                 _savedPosts.value = emptyList()
             }
         }
@@ -181,100 +170,47 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     "github" to github
                 )
                 firestore.collection("users").document(userId).update(updates).await()
-                Log.d("ProfileViewModel", "✅ Profile updated")
             } catch (e: Exception) {
-                Log.e("ProfileViewModel", "Error updating profile", e)
+                Log.e(TAG, "Error updating profile", e)
                 _errorMessage.value = "Gagal mengupdate profil"
             }
         }
     }
 
-    private suspend fun uploadImageToCloudinary(imageUri: Uri): String? = suspendCoroutine { continuation ->
-        try {
-            val context = getApplication<Application>().applicationContext
-
-            val inputStream = context.contentResolver.openInputStream(imageUri)
-            val tempFile = File(context.cacheDir, "profile_pic_${System.currentTimeMillis()}.jpg")
-
-            inputStream?.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-
-            Log.d("ProfileViewModel", "📤 Uploading to Cloudinary...")
-
-            MediaManager.get().upload(tempFile.absolutePath)
-                .option("folder", "profile_pictures")
-                .option("resource_type", "image")
-                .callback(object : UploadCallback {
-                    override fun onStart(requestId: String) {
-                        Log.d("ProfileViewModel", "⏳ Upload started")
-                    }
-
-                    override fun onProgress(requestId: String, bytes: Long, totalBytes: Long) {
-                        val progress = (bytes * 100 / totalBytes).toInt()
-                        Log.d("ProfileViewModel", "📊 Progress: $progress%")
-                    }
-
-                    override fun onSuccess(requestId: String, resultData: Map<*, *>) {
-                        val url = resultData["secure_url"] as? String
-                        Log.d("ProfileViewModel", "✅ Upload success: $url")
-                        tempFile.delete()
-                        continuation.resume(url)
-                    }
-
-                    override fun onError(requestId: String, error: ErrorInfo) {
-                        Log.e("ProfileViewModel", "❌ Upload error: ${error.description}")
-                        tempFile.delete()
-                        continuation.resume(null)
-                    }
-
-                    override fun onReschedule(requestId: String, error: ErrorInfo) {
-                        Log.w("ProfileViewModel", "⏸️ Upload rescheduled")
-                    }
-                })
-                .dispatch()
-
-        } catch (e: Exception) {
-            Log.e("ProfileViewModel", "💥 Exception during upload", e)
-            continuation.resume(null)
-        }
-    }
-
-    fun updateProfilePicture(context: Context, imageUri: Uri) {
+    fun updateProfilePicture(imageUri: Uri) {
         val userId = auth.currentUser?.uid ?: return
         viewModelScope.launch {
+            _isLoading.value = true
             try {
-                _isLoading.value = true
-                
-                val cloudinaryUrl = uploadImageToCloudinary(imageUri)
-                
-                if (cloudinaryUrl != null) {
-                    firestore.collection("users").document(userId)
-                        .update("profilePictureUrl", cloudinaryUrl)
-                        .await()
-                    Log.d("ProfileViewModel", "✅ Profile picture URL updated in Firestore")
-                } else {
+                val uploadedUrl = CloudinaryUploader.upload(
+                    context = getApplication(),
+                    imageUri = imageUri,
+                    folder = CloudinaryUploader.FOLDER_AVATARS
+                )
+
+                if (uploadedUrl == null) {
                     _errorMessage.value = "Gagal mengupload foto profil"
+                    return@launch
                 }
-                
-                _isLoading.value = false
+
+                // The profile snapshot listener picks the new URL up on its own.
+                firestore.collection("users").document(userId)
+                    .update("profilePictureUrl", uploadedUrl)
+                    .await()
             } catch (e: Exception) {
-                Log.e("ProfileViewModel", "Error uploading profile picture", e)
+                Log.e(TAG, "Could not update profile picture", e)
                 _errorMessage.value = "Gagal mengupload foto profil"
+            } finally {
                 _isLoading.value = false
             }
         }
     }
 
-    // ✅ FIX: Cleanup listeners AND clear state to prevent stale data
     override fun onCleared() {
-        Log.d("ProfileViewModel", "🧹 Cleaning up listeners and clearing state")
         listenerRegistrations.forEach { it.remove() }
         listenerRegistrations.clear()
         
-        // Clear all state to prevent stale data
+        // Clearing state matters because a new sign-in reuses the process.
         _userProfile.value = null
         _myPosts.value = emptyList()
         _savedPosts.value = emptyList()
@@ -282,7 +218,6 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
     }
 
-    // ✅ Functions for post interactions in ProfileScreen
     fun toggleLike(post: Post) {
         val userId = auth.currentUser?.uid ?: return
         
@@ -328,10 +263,16 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         val currentSaved = _userProfile.value?.savedPostIds ?: emptyList()
 
         if (currentSaved.contains(post.postId)) {
-            userRef.update("savedPostIds", com.google.firebase.firestore.FieldValue.arrayRemove(post.postId))
+            userRef.update("savedPostIds", FieldValue.arrayRemove(post.postId))
         } else {
-            userRef.update("savedPostIds", com.google.firebase.firestore.FieldValue.arrayUnion(post.postId))
+            userRef.update("savedPostIds", FieldValue.arrayUnion(post.postId))
         }
     }
-}
 
+    private companion object {
+        const val TAG = "ProfileViewModel"
+
+        /** Firestore rejects a whereIn clause with more than ten values. */
+        const val FIRESTORE_IN_LIMIT = 10
+    }
+}

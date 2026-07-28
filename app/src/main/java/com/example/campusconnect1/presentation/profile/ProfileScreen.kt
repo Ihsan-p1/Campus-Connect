@@ -73,7 +73,7 @@ fun ProfileScreen(
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { viewModel.updateProfilePicture(context, it) }
+        uri?.let { viewModel.updateProfilePicture(it) }
     }
 
     if (showEditDialog) {

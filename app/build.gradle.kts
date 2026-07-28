@@ -22,22 +22,31 @@ android {
             useSupportLibrary = true
         }
         
-        // Read credentials from local.properties
-        val localPropertiesFile = rootProject.file("local.properties")
-        val localProperties = Properties()
-        if (localPropertiesFile.exists()) {
-            localProperties.load(localPropertiesFile.inputStream())
+        val localProperties = Properties().apply {
+            val file = rootProject.file("local.properties")
+            if (file.exists()) file.inputStream().use { load(it) }
         }
-        
-        // Cloudinary credentials
-        buildConfigField("String", "CLOUDINARY_CLOUD_NAME", "\"${localProperties["CLOUDINARY_CLOUD_NAME"] ?: ""}\"")
-        buildConfigField("String", "CLOUDINARY_API_KEY", "\"${localProperties["CLOUDINARY_API_KEY"] ?: ""}\"")
-        buildConfigField("String", "CLOUDINARY_API_SECRET", "\"${localProperties["CLOUDINARY_API_SECRET"] ?: ""}\"")
+
+        // Uploads are unsigned: the cloud name and preset name are both public
+        // identifiers, so they are safe to compile into the APK. Never add the
+        // Cloudinary API key or secret here — anything in BuildConfig ships to
+        // the device and can be extracted from the APK.
+        buildConfigField(
+            "String",
+            "CLOUDINARY_CLOUD_NAME",
+            "\"${localProperties["CLOUDINARY_CLOUD_NAME"] ?: ""}\""
+        )
+        buildConfigField(
+            "String",
+            "CLOUDINARY_UPLOAD_PRESET",
+            "\"${localProperties["CLOUDINARY_UPLOAD_PRESET"] ?: ""}\""
+        )
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

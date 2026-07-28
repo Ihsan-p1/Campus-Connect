@@ -1,0 +1,20 @@
+# Copy this file to `local.properties` and fill in your own values.
+# `local.properties` is git-ignored and must never be committed.
+#
+# Android Studio also writes `sdk.dir` into local.properties automatically;
+# leave whatever it puts there alone.
+
+# --- Cloudinary -------------------------------------------------------------
+# Image uploads use an UNSIGNED upload preset, so only these two values are
+# needed. Both are public identifiers and are safe to compile into the APK.
+#
+# Do NOT add your Cloudinary API key or API secret here. Anything the app reads
+# at runtime ends up inside the APK, where it can be extracted with `strings`.
+# A leaked secret lets anyone overwrite or delete every asset in your account.
+#
+# To create the preset:
+#   Cloudinary console -> Settings -> Upload -> Upload presets -> Add upload preset
+#   Signing mode: Unsigned
+#   Then copy the preset name below.
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_UPLOAD_PRESET=your_unsigned_preset_name
