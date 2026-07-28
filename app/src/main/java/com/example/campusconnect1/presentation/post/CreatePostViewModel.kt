@@ -142,7 +142,11 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 val authorName = userDoc.getString("fullName") ?: "Anonymous"
                 val universityId = userDoc.getString("universityId") ?: "Unknown"
                 val authorAvatarUrl = userDoc.getString("profilePictureUrl") ?: ""
-                val authorAvatar = "👨‍🎓" // TODO: Get from userDoc when User model is updated
+                val authorAvatar = if (authorAvatarUrl.isEmpty()) {
+                    authorName.take(1).uppercase()
+                } else {
+                    "👤"
+                }
                 val isAuthorVerified = userDoc.getBoolean("verified") ?: false
 
                 val isAccountVerified = userDoc.getBoolean("verified") ?: false

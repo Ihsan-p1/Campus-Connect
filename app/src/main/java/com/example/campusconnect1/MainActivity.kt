@@ -68,8 +68,8 @@ class MainActivity : ComponentActivity() {
                 var selectedPostId by remember { mutableStateOf("") }
                 var selectedGroupId by remember { mutableStateOf<String?>(null) }
 
-                // Default ke ITB, tapi nanti diupdate oleh HomeScreen
-                var targetGroupUni by remember { mutableStateOf("ITB") }
+                // Default ke "", nanti diupdate oleh HomeScreen
+                var targetGroupUni by remember { mutableStateOf("") }
 
                 // ✅ Smart Refresh: Track if user made changes in PostDetail
                 var hasPostUpdates by remember { mutableStateOf(false) }
@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                                         selectedGroupId = null
                                         currentScreen = CurrentScreen.CREATE_POST
                                     },
-                                    onLogout = { currentScreen = CurrentScreen.LOGIN },
+                                    onLogout = { this@MainActivity.recreate() },
                                     onPostClick = { postId ->
                                         selectedPostId = postId
                                         currentScreen = CurrentScreen.POST_DETAIL
@@ -263,7 +263,7 @@ class MainActivity : ComponentActivity() {
                                         selectedPostId = postId
                                         currentScreen = CurrentScreen.POST_DETAIL
                                     },
-                                    onLogout = { currentScreen = CurrentScreen.LOGIN } // ✅ Sign out redirects to login
+                                    onLogout = { this@MainActivity.recreate() } // ✅ Sign out recreates Activity to refresh state
                                 )
                             }
 

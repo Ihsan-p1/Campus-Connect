@@ -87,7 +87,7 @@ fun ModernPostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    // Emoji Avatar
+                    // Avatar (User's profile picture or emoji/initial fallback)
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -95,10 +95,21 @@ fun ModernPostCard(
                             .background(PrimaryBlue.copy(alpha = 0.1f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = post.authorAvatar,
-                            fontSize = 20.sp
-                        )
+                        if (!post.authorAvatarUrl.isNullOrEmpty()) {
+                            AsyncImage(
+                                model = post.authorAvatarUrl,
+                                contentDescription = "Avatar",
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Text(
+                                text = if (post.authorAvatar.length <= 2) post.authorAvatar else post.authorName.take(1).uppercase(),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PrimaryBlue
+                            )
+                        }
                     }
                     
                     Spacer(modifier = Modifier.width(12.dp))

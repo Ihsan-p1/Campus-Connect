@@ -49,6 +49,7 @@ fun CreatePostScreen(
     var userName by remember { mutableStateOf("Loading...") }
     var userUniversity by remember { mutableStateOf("") }
     var isVerified by remember { mutableStateOf(false) }
+    var profilePictureUrl by remember { mutableStateOf("") }
 
     val categories = listOf("General", "Scholarship", "Career", "Event", "Freelance", "Tech", "Sports", "Music")
     val postState by viewModel.postState.collectAsState()
@@ -66,6 +67,7 @@ fun CreatePostScreen(
             userName = userDoc.getString("fullName") ?: "User"
             userUniversity = userDoc.getString("universityId") ?: ""
             isVerified = userDoc.getBoolean("verified") ?: false
+            profilePictureUrl = userDoc.getString("profilePictureUrl") ?: ""
         }
     }
 
@@ -135,7 +137,7 @@ fun CreatePostScreen(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Emoji Avatar
+                    // Avatar
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -143,7 +145,21 @@ fun CreatePostScreen(
                             .background(Color(0xFF2563EB).copy(alpha = 0.1f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("👨‍🎓", fontSize = 20.sp)
+                        if (profilePictureUrl.isNotEmpty()) {
+                            AsyncImage(
+                                model = profilePictureUrl,
+                                contentDescription = "Avatar",
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Text(
+                                text = userName.take(1).uppercase(),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF2563EB)
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {

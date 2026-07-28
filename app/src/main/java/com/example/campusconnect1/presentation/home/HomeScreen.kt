@@ -1,4 +1,4 @@
-﻿package com.example.campusconnect1.presentation.home
+package com.example.campusconnect1.presentation.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,6 +54,13 @@ fun HomeScreen(
             onRefreshComplete()
         }
     }
+
+    LaunchedEffect(currentUniversity) {
+        if (currentUniversity.isNotEmpty() && currentUniversity != "Loading...") {
+            onUniversityChange(currentUniversity)
+        }
+    }
+
     val selectedCategory by viewModel.selectedCategoryFilter.collectAsState()
     val currentSortType by viewModel.currentSortType.collectAsState()
     val tags by viewModel.tags.collectAsState()
