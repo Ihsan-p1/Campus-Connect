@@ -16,7 +16,7 @@
 # values — a runtime failure that does not show up in a debug build.
 #
 # NOTE: update this package if the application package is ever renamed.
--keep class com.example.campusconnect1.data.model.** { *; }
+-keep class io.github.ihsanp1.campusconnect.data.model.** { *; }
 
 # Firestore reads @DocumentId / @PropertyName off the models, and generic
 # signatures off List<String> fields, so both have to survive shrinking.

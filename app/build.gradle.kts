@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.campusconnect1"
+    namespace = "io.github.ihsanp1.campusconnect"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.campusconnect1"
+        applicationId = "io.github.ihsanp1.campusconnect"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
