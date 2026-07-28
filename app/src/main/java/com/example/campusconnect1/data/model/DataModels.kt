@@ -27,11 +27,12 @@ data class Post(
     @DocumentId val postId: String = "",
     val authorId: String = "",
     val authorName: String = "",
-    val authorAvatar: String = "👤",        // Emoji avatar for modern UI
-    val authorAvatarUrl: String = "",       // Keep for backward compatibility
+    // Denormalised from the author's profile so the feed renders without a second read.
+    // Empty means "no picture" — the UI falls back to the author's initial.
+    val authorAvatarUrl: String = "",
     val universityId: String = "",
-    var authorVerified: Boolean = false,    // Verified badge (Renamed from isAuthorVerified to match Firestore)
-    val title: String = "",                 // Post title (bold header)
+    val authorVerified: Boolean = false,
+    val title: String = "",
     val text: String = "",
     val imageUrl: String? = null,
     val category: String = "General",

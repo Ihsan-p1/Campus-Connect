@@ -142,15 +142,8 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 val authorName = userDoc.getString("fullName") ?: "Anonymous"
                 val universityId = userDoc.getString("universityId") ?: "Unknown"
                 val authorAvatarUrl = userDoc.getString("profilePictureUrl") ?: ""
-                val authorAvatar = if (authorAvatarUrl.isEmpty()) {
-                    authorName.take(1).uppercase()
-                } else {
-                    "👤"
-                }
                 val isAuthorVerified = userDoc.getBoolean("verified") ?: false
-
-                val isAccountVerified = userDoc.getBoolean("verified") ?: false
-                if (!isAccountVerified) throw IllegalStateException("Account not verified.")
+                if (!isAuthorVerified) throw IllegalStateException("Account not verified.")
 
                 var imageUrl: String? = null
                 if (imageUri != null) {
@@ -161,7 +154,6 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
                 val newPost = Post(
                     authorId = user.uid,
                     authorName = authorName,
-                    authorAvatar = authorAvatar,
                     authorAvatarUrl = authorAvatarUrl,
                     authorVerified = isAuthorVerified,
                     universityId = universityId,

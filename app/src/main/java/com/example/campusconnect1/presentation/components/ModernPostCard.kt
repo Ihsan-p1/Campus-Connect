@@ -87,7 +87,7 @@ fun ModernPostCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    // Avatar (User's profile picture or emoji/initial fallback)
+                    // Avatar: profile picture, falling back to the author's initial.
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -95,7 +95,7 @@ fun ModernPostCard(
                             .background(PrimaryBlue.copy(alpha = 0.1f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!post.authorAvatarUrl.isNullOrEmpty()) {
+                        if (post.authorAvatarUrl.isNotEmpty()) {
                             AsyncImage(
                                 model = post.authorAvatarUrl,
                                 contentDescription = "Avatar",
@@ -104,7 +104,7 @@ fun ModernPostCard(
                             )
                         } else {
                             Text(
-                                text = if (post.authorAvatar.length <= 2) post.authorAvatar else post.authorName.take(1).uppercase(),
+                                text = post.authorName.take(1).uppercase(),
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PrimaryBlue

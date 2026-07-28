@@ -3,22 +3,12 @@ package com.example.campusconnect1
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.List
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.example.campusconnect1.presentation.auth.LoginScreen
 import com.example.campusconnect1.presentation.auth.RegisterScreen
 import com.example.campusconnect1.presentation.group.GroupFeedScreen
@@ -29,26 +19,17 @@ import com.example.campusconnect1.presentation.post.PostDetailScreen
 import com.example.campusconnect1.presentation.profile.ProfileScreen
 import com.example.campusconnect1.presentation.search.SearchScreen
 import com.example.campusconnect1.presentation.components.ModernBottomNavBar
-import com.example.campusconnect1.ui.*
 import com.example.campusconnect1.ui.theme.CampusConnect1Theme
 import com.google.firebase.auth.FirebaseAuth
 
 // Enum untuk daftar layar yang tersedia
-enum class CurrentScreen { LOGIN, REGISTER, FORGOT_PASSWORD, HOME, FOR_YOU, CREATE_POST, POST_DETAIL, PROFILE, GROUP_LIST, GROUP_FEED, SEARCH, MESSAGES }
-
-// Data class untuk item Bottom Navigation
-data class BottomNavItem(
-    val screen: CurrentScreen,
-    val label: String,
-    val icon: ImageVector,
-    val selectedIcon: ImageVector
-)
+enum class CurrentScreen { LOGIN, REGISTER, FORGOT_PASSWORD, HOME, CREATE_POST, POST_DETAIL, PROFILE, GROUP_LIST, GROUP_FEED, SEARCH }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // ✅ FIX: Enable Firestore offline persistence
+        // Offline persistence lets the feed render from cache before the network responds.
         val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
         firestore.firestoreSettings = com.google.firebase.firestore.FirebaseFirestoreSettings.Builder()
             .setPersistenceEnabled(true)
@@ -59,46 +40,43 @@ class MainActivity : ComponentActivity() {
         val startScreen = if (auth.currentUser != null) CurrentScreen.HOME else CurrentScreen.LOGIN
 
         setContent {
-            // 👇 PERBAIKAN 1: Panggil Theme tanpa parameter 'darkTheme'
             CampusConnect1Theme {
-                // State Navigasi Utama
                 var currentScreen by remember { mutableStateOf(startScreen) }
 
-                // State Data Sementara (untuk oper-operan data antar layar)
+                // Screen arguments are held here because navigation is still a manual
+                // enum + when. Migrating to Navigation-Compose is tracked in the roadmap.
                 var selectedPostId by remember { mutableStateOf("") }
                 var selectedGroupId by remember { mutableStateOf<String?>(null) }
 
-                // Default ke "", nanti diupdate oleh HomeScreen
+                // Set by HomeScreen once the user's campus resolves.
                 var targetGroupUni by remember { mutableStateOf("") }
 
-                // ✅ Smart Refresh: Track if user made changes in PostDetail
+                // Lets PostDetail tell Home its data is stale without a full reload.
                 var hasPostUpdates by remember { mutableStateOf(false) }
 
-
-
-                // Determine bottom nav selected index
+                // Index 2 in the bar itself is the gap reserved for the centre FAB,
+                // so the tabs after it continue from 2 here.
                 val bottomNavIndex = when (currentScreen) {
                     CurrentScreen.HOME -> 0
-                    CurrentScreen.FOR_YOU -> 1
-                    CurrentScreen.GROUP_LIST -> 2  // Groups becomes index 2 (skipping Create at index 2)
-                    CurrentScreen.MESSAGES -> 3
-                    CurrentScreen.PROFILE -> 4
+                    CurrentScreen.GROUP_LIST -> 1
+                    CurrentScreen.SEARCH -> 2
+                    CurrentScreen.PROFILE -> 3
                     else -> -1
                 }
 
                 Scaffold(
-                    containerColor = Color.White, // ✅ Fix gray background
+                    containerColor = Color.White,
                     bottomBar = {
                         if (bottomNavIndex >= 0) {
                             ModernBottomNavBar(
                                 selectedItem = bottomNavIndex,
                                 onHomeClick = { currentScreen = CurrentScreen.HOME },
-                                onForYouClick = { currentScreen = CurrentScreen.FOR_YOU },
+                                onGroupsClick = { currentScreen = CurrentScreen.GROUP_LIST },
                                 onCreateClick = {
                                     selectedGroupId = null
                                     currentScreen = CurrentScreen.CREATE_POST
                                 },
-                                onMessagesClick = { currentScreen = CurrentScreen.MESSAGES },
+                                onSearchClick = { currentScreen = CurrentScreen.SEARCH },
                                 onProfileClick = { currentScreen = CurrentScreen.PROFILE }
                             )
                         }
@@ -138,7 +116,6 @@ class MainActivity : ComponentActivity() {
 
                             // --- HOME ---
                             CurrentScreen.HOME -> {
-                                // ✅ Smart Refresh: Auto-refresh if user made changes
                                 HomeScreen(
                                     needsRefresh = hasPostUpdates,
                                     onRefreshComplete = { hasPostUpdates = false },
@@ -153,12 +130,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onProfileClick = { currentScreen = CurrentScreen.PROFILE },
 
-                                    // Update kampus target untuk tab Groups
+                                    // Keeps the Groups tab pointed at the campus being viewed.
                                     onUniversityChange = { uni ->
                                         targetGroupUni = uni
                                     },
 
-                                    // Navigasi ke Layar Pencarian
                                     onSearchClick = {
                                         currentScreen = CurrentScreen.SEARCH
                                     }
@@ -208,62 +184,15 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            // --- FOR YOU ---
-                            CurrentScreen.FOR_YOU -> {
-                                // Placeholder for For You screen
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            "For You Feed",
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            "Coming soon",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
-                            // --- MESSAGES ---
-                            CurrentScreen.MESSAGES -> {
-                                // Placeholder for Messages screen
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            "Messages",
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            "Coming soon",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
                             // --- PROFILE ---
                             CurrentScreen.PROFILE -> {
-                                // 👇 PERBAIKAN 2: Hapus parameter isDarkTheme & onThemeChange
                                 ProfileScreen(
                                     onBack = { currentScreen = CurrentScreen.HOME },
                                     onPostClick = { postId ->
                                         selectedPostId = postId
                                         currentScreen = CurrentScreen.POST_DETAIL
                                     },
-                                    onLogout = { this@MainActivity.recreate() } // ✅ Sign out recreates Activity to refresh state
+                                    onLogout = { this@MainActivity.recreate() }
                                 )
                             }
 
@@ -288,7 +217,7 @@ class MainActivity : ComponentActivity() {
                                 PostDetailScreen(
                                     postId = selectedPostId,
                                     onBack = { currentScreen = CurrentScreen.HOME },
-                                    onPostUpdated = { hasPostUpdates = true } // ✅ Track changes
+                                    onPostUpdated = { hasPostUpdates = true }
                                 )
                             }
                         }

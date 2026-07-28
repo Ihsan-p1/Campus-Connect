@@ -18,12 +18,12 @@ import androidx.compose.ui.unit.sp
 fun ModernBottomNavBar(
     selectedItem: Int = 0,
     onHomeClick: () -> Unit,
-    onForYouClick: () -> Unit,
+    onGroupsClick: () -> Unit,
     onCreateClick: () -> Unit,
-    onMessagesClick: () -> Unit,
+    onSearchClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
-    // ✅ Box wrapper needed for FAB positioning
+    // Box wrapper is required so the FAB can overlap the bar's top edge.
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -54,30 +54,30 @@ fun ModernBottomNavBar(
                     onClick = onHomeClick
                 )
 
-                // For You
+                // Groups
                 BottomNavItem(
-                    icon = Icons.Default.AutoAwesome,
-                    label = "For You",
+                    icon = Icons.Default.Groups,
+                    label = "Groups",
                     isSelected = selectedItem == 1,
-                    onClick = onForYouClick
+                    onClick = onGroupsClick
                 )
 
-                // Spacer for FAB
+                // Reserves the gap the centre FAB sits in.
                 Spacer(modifier = Modifier.width(48.dp))
 
-                // Messages
+                // Search
                 BottomNavItem(
-                    icon = Icons.Default.ChatBubbleOutline,
-                    label = "Messages",
-                    isSelected = selectedItem == 3,
-                    onClick = onMessagesClick
+                    icon = Icons.Default.Search,
+                    label = "Search",
+                    isSelected = selectedItem == 2,
+                    onClick = onSearchClick
                 )
 
                 // Profile
                 BottomNavItem(
                     icon = Icons.Default.Person,
                     label = "Profile",
-                    isSelected = selectedItem == 4,
+                    isSelected = selectedItem == 3,
                     onClick = onProfileClick
                 )
             }
