@@ -1,0 +1,209 @@
+rules_version = '2';
+
+// Campus Connect — Firestore security rules.
+//
+// The app enforces things like "only verified students may post" in the client,
+// but a client check is only a UX affordance: anyone can drive Firestore over the
+// REST API with a stolen ID token and skip the app entirely. These rules are the
+// actual boundary, so every client-side check below has a server-side twin.
+//
+// Deploy with:  firebase deploy --only firestore:rules,firestore:indexes
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Reads the caller's own profile. Rule-internal get() bypasses these rules,
+    // so this works even though clients cannot read another user's document
+    // fields directly. Each call bills one document read, so use it sparingly.
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isVerifiedStudent() {
+      return isSignedIn() && me().verified == true;
+    }
+
+    // Which fields does this write actually change?
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function isUnchanged(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    // True when the caller is only adding or removing *themselves* from a
+    // likedBy array. Without this, one account could like on another's behalf.
+    function togglesOwnLikeOnly() {
+      let before = resource.data.likedBy.toSet();
+      let after = request.resource.data.likedBy.toSet();
+      return after.difference(before).hasOnly([request.auth.uid])
+          && before.difference(after).hasOnly([request.auth.uid]);
+    }
+
+    function countMovedByOne(field) {
+      let delta = request.resource.data[field] - resource.data[field];
+      return delta == 1 || delta == -1;
+    }
+
+    // ---------------------------------------------------------------------
+    // allowed_nims — the roster of student numbers eligible for verification
+    // ---------------------------------------------------------------------
+    // Document ID convention: "{universityId}_{nim}", e.g. "ITB_13520001".
+    // Seed it that way, otherwise verification silently never succeeds.
+    //
+    // `get` is allowed so a signed-in user can check their own number during
+    // registration; `list` is denied so nobody can enumerate the roster. That
+    // distinction is why the client must look the document up by ID rather
+    // than run a query — a query is a list operation and will be rejected.
+    match /allowed_nims/{entry} {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // users
+    // ---------------------------------------------------------------------
+    match /users/{userId} {
+
+      // KNOWN LIMITATION: rules cannot restrict individual fields on read, and
+      // the app needs to list classmates for search, so any signed-in user can
+      // read another user's document — including their email and NIM. The real
+      // fix is to move those two fields into users/{uid}/private/contact and
+      // restrict that subcollection to the owner; that is a data model change,
+      // tracked for the next phase rather than papered over here.
+      allow read: if isSignedIn();
+
+      // `verified` is the gate for posting and for creating groups, so a client
+      // must never be able to simply assert it. Force it to equal the truth:
+      // whether this campus + NIM pair actually appears in the roster.
+      allow create: if isSelf(userId)
+                    && request.resource.data.uid == userId
+                    && request.resource.data.verified == exists(
+                         /databases/$(database)/documents/allowed_nims/$(request.resource.data.universityId + '_' + request.resource.data.nim)
+                       );
+
+      // Identity fields are set once at registration and are not the user's to
+      // edit afterwards. Everything else (bio, avatar, bookmarks) is fair game.
+      allow update: if isSelf(userId)
+                    && isUnchanged('uid')
+                    && isUnchanged('verified')
+                    && isUnchanged('nim')
+                    && isUnchanged('universityId');
+
+      // Deleting the profile would strand the Auth account with no way back in.
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // posts
+    // ---------------------------------------------------------------------
+    match /posts/{postId} {
+
+      // Browsing other campuses is a feature, so reads are not campus-scoped.
+      allow read: if isSignedIn();
+
+      allow create: if isVerifiedStudent()
+                    && request.resource.data.authorId == request.auth.uid
+                    // Stops a user from planting posts in another campus's feed.
+                    && request.resource.data.universityId == me().universityId
+                    // Counters start at zero; nobody gets to open with 500 likes.
+                    && request.resource.data.voteCount == 0
+                    && request.resource.data.commentCount == 0
+                    && request.resource.data.likedBy.size() == 0;
+
+      allow update: if isSignedIn() && (
+                      // The author may edit their own post, but may not move it
+                      // to another campus or reassign its authorship.
+                      (resource.data.authorId == request.auth.uid
+                        && isUnchanged('authorId')
+                        && isUnchanged('universityId'))
+
+                      // Anyone signed in may like it — and nothing else.
+                      || (changedKeys().hasOnly(['voteCount', 'likedBy'])
+                        && togglesOwnLikeOnly())
+
+                      // Commenting bumps the parent's counter, so a non-author
+                      // has to be able to touch this one field. Omitting this
+                      // is what silently breaks commenting after deploying.
+                      || (changedKeys().hasOnly(['commentCount'])
+                        && countMovedByOne('commentCount'))
+                    );
+
+      allow delete: if isSignedIn() && resource.data.authorId == request.auth.uid;
+
+      // -------------------------------------------------------------------
+      // posts/{postId}/comments
+      // -------------------------------------------------------------------
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+
+        allow create: if isSignedIn()
+                      && request.resource.data.authorId == request.auth.uid
+                      && request.resource.data.text is string
+                      && request.resource.data.text.size() > 0
+                      && request.resource.data.voteCount == 0
+                      && request.resource.data.likedBy.size() == 0;
+
+        allow update: if isSignedIn() && (
+                        (resource.data.authorId == request.auth.uid
+                          && isUnchanged('authorId'))
+                        || (changedKeys().hasOnly(['voteCount', 'likedBy'])
+                          && togglesOwnLikeOnly())
+                      );
+
+        allow delete: if isSignedIn() && resource.data.authorId == request.auth.uid;
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // groups
+    // ---------------------------------------------------------------------
+    match /groups/{groupId} {
+      allow read: if isSignedIn();
+
+      allow create: if isVerifiedStudent()
+                    && request.resource.data.creatorId == request.auth.uid
+                    && request.resource.data.universityId == me().universityId
+                    && request.resource.data.members == [request.auth.uid]
+                    && request.resource.data.memberCount == 1;
+
+      allow update: if isSignedIn() && (
+                      (resource.data.creatorId == request.auth.uid
+                        && isUnchanged('creatorId')
+                        && isUnchanged('universityId'))
+
+                      // Joining or leaving: touch only the membership fields,
+                      // and only your own entry in them.
+                      || (changedKeys().hasOnly(['members', 'memberCount'])
+                        && request.resource.data.members.toSet()
+                             .difference(resource.data.members.toSet())
+                             .hasOnly([request.auth.uid])
+                        && resource.data.members.toSet()
+                             .difference(request.resource.data.members.toSet())
+                             .hasOnly([request.auth.uid])
+                        && countMovedByOne('memberCount'))
+                    );
+
+      allow delete: if isSignedIn() && resource.data.creatorId == request.auth.uid;
+    }
+
+    // Anything not matched above is denied. Listing it explicitly means a new
+    // collection is locked by default instead of inheriting someone's guess.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

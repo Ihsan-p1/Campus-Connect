@@ -1,5 +1,6 @@
 package com.example.campusconnect1.presentation.post
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -67,7 +69,7 @@ import androidx.compose.runtime.setValue
 fun PostDetailScreen(
     postId: String,
     onBack: () -> Unit,
-    onPostUpdated: () -> Unit = {},  // ← ADD THIS LINE
+    onPostUpdated: () -> Unit = {},
     viewModel: PostDetailViewModel = viewModel()
 ) {
     LaunchedEffect(postId) {
@@ -76,7 +78,16 @@ fun PostDetailScreen(
 
     val post by viewModel.selectedPost.collectAsState()
     val comments by viewModel.comments.collectAsState()
+    val errorMessage by viewModel.errorMessage.collectAsState()
     var commentText by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+    LaunchedEffect(errorMessage) {
+        errorMessage?.let { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            viewModel.clearError()
+        }
+    }
 
     val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
 

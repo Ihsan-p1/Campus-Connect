@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.campusconnect1.data.model.Comment
 import com.example.campusconnect1.data.model.Post
 import com.example.campusconnect1.data.model.User
+import com.example.campusconnect1.ml.TextClassifier
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -17,13 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.Date
-import java.util.UUID
 
 class PostDetailViewModel : ViewModel() {
     private val firestore = FirebaseFirestore.getInstance()
     private val auth = FirebaseAuth.getInstance()
 
-    // ✅ FIX: Track listeners for cleanup
     private val listenerRegistrations = mutableListOf<ListenerRegistration>()
 
     private val _selectedPost = MutableStateFlow<Post?>(null)
@@ -35,14 +34,21 @@ class PostDetailViewModel : ViewModel() {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    /** Surfaces moderation and write failures that were previously only logged. */
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    fun clearError() {
+        _errorMessage.value = null
+    }
+
     fun loadPost(postId: String) {
         viewModelScope.launch {
             _isLoading.value = true
-            // ✅ FIX: Track listener for cleanup
             val postListener = firestore.collection("posts").document(postId)
                 .addSnapshotListener { snapshot, e ->
                     if (e != null) {
-                        Log.e("PostDetailViewModel", "Listen failed.", e)
+                        Log.e(TAG, "Listen failed.", e)
                         return@addSnapshotListener
                     }
                     if (snapshot != null && snapshot.exists()) {
@@ -52,7 +58,6 @@ class PostDetailViewModel : ViewModel() {
                 }
             listenerRegistrations.add(postListener)
             
-            // Load comments (already realtime)
             loadComments(postId)
             
             _isLoading.value = false
@@ -60,7 +65,6 @@ class PostDetailViewModel : ViewModel() {
     }
 
     private fun loadComments(postId: String) {
-        // ✅ FIX: Track listener for cleanup
         val commentsListener = firestore.collection("posts").document(postId)
             .collection("comments")
             .orderBy("timestamp", Query.Direction.ASCENDING)
@@ -79,21 +83,26 @@ class PostDetailViewModel : ViewModel() {
 
         viewModelScope.launch {
             val user = auth.currentUser ?: return@launch
-            
-            // Optimistic update for UI responsiveness
+
+            // Comments were not screened at all, so the moderation that blocked a
+            // toxic post could be bypassed by writing the same words underneath it.
+            if (TextClassifier.classify(text).isToxic) {
+                _errorMessage.value = "Komentar ditolak: terdeteksi konten toxic."
+                return@launch
+            }
+
             val currentPost = _selectedPost.value
             if (currentPost != null) {
                 _selectedPost.value = currentPost.copy(commentCount = currentPost.commentCount + 1)
             }
 
-            // Fetch user details
             val userDoc = firestore.collection("users").document(user.uid).get().await()
-            val userData = userDoc.toObject(User::class.java)
-            val authorName = userData?.fullName ?: "Anonymous"
+            val authorName = userDoc.toObject(User::class.java)?.fullName ?: "Anonymous"
 
-            val commentId = UUID.randomUUID().toString()
+            val commentRef = firestore.collection("posts").document(postId)
+                .collection("comments").document()
+
             val comment = Comment(
-                commentId = commentId,
                 postId = postId,
                 authorId = user.uid,
                 authorName = authorName,
@@ -102,46 +111,33 @@ class PostDetailViewModel : ViewModel() {
             )
 
             try {
-                firestore.collection("posts").document(postId)
-                    .collection("comments").document(commentId)
-                    .set(comment)
-                    .await()
-
-                // Update comment count on post
+                commentRef.set(comment).await()
                 firestore.collection("posts").document(postId)
                     .update("commentCount", FieldValue.increment(1))
-
             } catch (e: Exception) {
-                Log.e("PostDetailViewModel", "Error sending comment", e)
-                // Revert optimistic update on failure
+                Log.e(TAG, "Could not send comment", e)
                 if (currentPost != null) {
                     _selectedPost.value = currentPost
                 }
+                _errorMessage.value = "Gagal mengirim komentar."
             }
         }
-    }
-
-    private fun checkToxicity(text: String): Boolean {
-        val badWords = listOf("bad", "hate", "stupid") 
-        return badWords.any { text.contains(it, ignoreCase = true) }
     }
 
     fun toggleLike(post: Post) {
         val userId = auth.currentUser?.uid ?: return
         
-        // 1. Optimistic Update (Instant UI feedback)
+        // Optimistic update so the tap feels instant; reverted below on failure.
         val isLiked = post.likedBy.contains(userId)
         val newLikeCount = if (isLiked) post.voteCount - 1 else post.voteCount + 1
         val newLikedBy = if (isLiked) post.likedBy - userId else post.likedBy + userId
         
         _selectedPost.value = post.copy(voteCount = newLikeCount, likedBy = newLikedBy)
 
-        // 2. Network Request
         val postRef = firestore.collection("posts").document(post.postId)
         firestore.runTransaction { transaction ->
             val snapshot = transaction.get(postRef)
             
-            // ✅ FIX: Add null safety check
             if (!snapshot.exists()) {
                 throw IllegalStateException("Post no longer exists")
             }
@@ -166,22 +162,20 @@ class PostDetailViewModel : ViewModel() {
     fun toggleLikeComment(postId: String, comment: Comment) {
         val userId = auth.currentUser?.uid ?: return
         
-        // 1. Optimistic Update
+        // Optimistic update so the tap feels instant; reverted below on failure.
         val isLiked = comment.likedBy.contains(userId)
         val newLikeCount = if (isLiked) comment.voteCount - 1 else comment.voteCount + 1
         val newLikedBy = if (isLiked) comment.likedBy - userId else comment.likedBy + userId
         
         val updatedComment = comment.copy(voteCount = newLikeCount, likedBy = newLikedBy)
-        _comments.value = _comments.value.map { if (it.commentId == comment.commentId) updatedComment else it }
+        _comments.value = _comments.value.map { if (it.id == comment.id) updatedComment else it }
 
-        // 2. Network Request
         val commentRef = firestore.collection("posts").document(postId)
             .collection("comments").document(comment.id)
 
         firestore.runTransaction { transaction ->
             val snapshot = transaction.get(commentRef)
             
-            // ✅ FIX: Add null safety check
             if (!snapshot.exists()) {
                 throw IllegalStateException("Comment no longer exists")
             }
@@ -199,63 +193,88 @@ class PostDetailViewModel : ViewModel() {
             }
         }.addOnFailureListener {
             // Revert on failure
-            _comments.value = _comments.value.map { if (it.commentId == comment.commentId) comment else it }
+            _comments.value = _comments.value.map { if (it.id == comment.id) comment else it }
         }
     }
 
+    /**
+     * These four mutations had no ownership check at all, unlike the equivalents in
+     * HomeViewModel and GroupFeedViewModel. Security rules are the real boundary, but
+     * checking here too keeps the UI honest and avoids a pointless rejected write.
+     */
+    private fun ownsPost(): Boolean =
+        _selectedPost.value?.authorId != null &&
+            _selectedPost.value?.authorId == auth.currentUser?.uid
+
+    private fun ownsComment(commentId: String): Boolean =
+        _comments.value.firstOrNull { it.id == commentId }?.authorId == auth.currentUser?.uid
+
     fun deletePost(postId: String, onSuccess: () -> Unit) {
+        if (!ownsPost()) return
         firestore.collection("posts").document(postId)
             .delete()
             .addOnSuccessListener { onSuccess() }
-            .addOnFailureListener { e -> Log.e("PostDetail", "Error deleting post", e) }
+            .addOnFailureListener { e -> Log.e(TAG, "Could not delete post", e) }
     }
 
     fun editPost(postId: String, newText: String) {
-        if (newText.isBlank()) return
-        firestore.collection("posts").document(postId)
-            .update("text", newText)
+        if (newText.isBlank() || !ownsPost()) return
+
+        viewModelScope.launch {
+            if (TextClassifier.classify(newText).isToxic) {
+                _errorMessage.value = "Perubahan ditolak: terdeteksi konten toxic."
+                return@launch
+            }
+            firestore.collection("posts").document(postId).update("text", newText)
+        }
     }
 
     fun deleteComment(postId: String, commentId: String) {
-        // ✅ FIX: Optimistic update to prevent negative count
+        if (!ownsComment(commentId)) return
         val currentPost = _selectedPost.value
         if (currentPost != null && currentPost.commentCount > 0) {
             _selectedPost.value = currentPost.copy(commentCount = currentPost.commentCount - 1)
         }
         
-        // Also remove from local comments list
-        _comments.value = _comments.value.filter { it.commentId != commentId }
+        _comments.value = _comments.value.filter { it.id != commentId }
         
         firestore.collection("posts").document(postId)
             .collection("comments").document(commentId)
             .delete()
             .addOnSuccessListener {
-                // Decrement comment count on post
                 firestore.collection("posts").document(postId)
                     .update("commentCount", FieldValue.increment(-1))
             }
             .addOnFailureListener { e ->
-                // ✅ Revert on failure
-                Log.e("PostDetailViewModel", "Failed to delete comment", e)
+                Log.e(TAG, "Failed to delete comment", e)
                 if (currentPost != null) {
                     _selectedPost.value = currentPost
                 }
-                // Reload comments to restore
                 loadComments(postId)
             }
     }
 
     fun editComment(postId: String, commentId: String, newText: String) {
-        if (newText.isBlank()) return
-        firestore.collection("posts").document(postId)
-            .collection("comments").document(commentId)
-            .update("text", newText)
+        if (newText.isBlank() || !ownsComment(commentId)) return
+
+        viewModelScope.launch {
+            if (TextClassifier.classify(newText).isToxic) {
+                _errorMessage.value = "Perubahan ditolak: terdeteksi konten toxic."
+                return@launch
+            }
+            firestore.collection("posts").document(postId)
+                .collection("comments").document(commentId)
+                .update("text", newText)
+        }
     }
 
-    // ✅ FIX: Cleanup listeners to prevent memory leak
     override fun onCleared() {
         listenerRegistrations.forEach { it.remove() }
         listenerRegistrations.clear()
         super.onCleared()
+    }
+
+    private companion object {
+        const val TAG = "PostDetailViewModel"
     }
 }

@@ -57,8 +57,10 @@ data class Group(
 )
 
 data class Comment(
+    // Single source of identity. There used to be a separate `commentId` field as
+    // well, and the two were used interchangeably, so optimistic updates silently
+    // stopped matching whenever they disagreed.
     @DocumentId val id: String = "",
-    val commentId: String = "",
     val postId: String = "",
     val authorId: String = "",
     val authorName: String = "",

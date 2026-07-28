@@ -42,8 +42,9 @@ class CreatePostViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _postState.value = PostState.Loading
             try {
-                // Screen the text before spending a network round trip on it.
-                val classification = TextClassifier.classify(text)
+                // Screen before spending a network round trip. The title was not
+                // checked before, so an insult in the headline went straight through.
+                val classification = TextClassifier.classify("$title $text")
                 if (classification.isToxic) {
                     Log.w(TAG, "Rejected post, toxicity margin ${classification.confidence}")
                     throw SecurityException("Post rejected: Toxic content detected.")
