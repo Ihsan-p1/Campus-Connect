@@ -90,7 +90,7 @@ com.example.campusconnect1/
 │   ├── search/         # Search functionality
 │   ├── messages/       # Chat (placeholder)
 │   └── components/     # Reusable UI components
-├── ml/                 # ML text classification (TensorFlow Lite)
+├── ml/                 # ML text classification (Naive Bayes)
 └── ui/theme/           # Material 3 theming
 ```
 
@@ -238,14 +238,14 @@ override fun onCleared() {
 ### 7. Content Moderation (ML-Powered)
 
 **Features:**
-- TensorFlow Lite text classification model
-- Automatic toxicity detection on posts/comments
+- Naive Bayes text classifier, trained at startup on a built-in word list
+- Automatic toxicity check on post bodies (titles and comments are not checked)
 - Warning system for offensive content
 - Admin flagging system (placeholder)
 
 **Implementation:**
 - [TextClassifier.kt](file:///C:/Users/Lenovo/AndroidStudioProjects/CampusConnect1/app/src/main/java/com/example/campusconnect1/ml/TextClassifier.kt)
-- Model: `toxicity_model.tflite` & `vocab.txt`
+- No external model file: the word list lives in `TextClassifier.kt`
 
 ---
 
@@ -504,9 +504,9 @@ Scaffold(
 - **Crashlytics:** Firebase Crashlytics (optional)
 
 ### Machine Learning
-- **Framework:** TensorFlow Lite
+- **Framework:** none (Naive Bayes in plain Kotlin)
 - **Model:** Custom toxicity classifier
-- **Input:** Text (posts/comments)
+- **Input:** Text (post bodies)
 - **Output:** Safe/Unsafe classification
 
 ### Build Tools
@@ -527,9 +527,6 @@ implementation("androidx.compose.ui:ui:1.5.4")
 
 // Cloudinary
 implementation("com.cloudinary:cloudinary-android:2.3.1")
-
-// TensorFlow Lite
-implementation("org.tensorflow:tensorflow-lite:2.13.0")
 ```
 
 ---
@@ -1006,7 +1003,6 @@ Total: 18 critical fixes, production ready
 - Firebase for backend infrastructure
 - Cloudinary for media hosting
 - Material Design 3 for UI components
-- TensorFlow for ML capabilities
 
 ---
 

@@ -7,7 +7,7 @@ CampusConnect is a modern, feature-rich Android application designed as a social
 * **Dynamic Feed**: Browse, search, filter, and interact with posts across categories like Scholarship, Career, Tech, Event, Sports, Music, and more.
 * **University-Specific Groups**: Join local campus groups to chat and coordinate events with peers.
 * **Real-time Notifications & Chat**: Interactive real-time messaging between students.
-* **On-device AI Content Moderation**: Integrated TensorFlow Lite (`TextClassifier`) to automatically detect and flag toxic content before it gets posted.
+* **On-device Content Moderation**: A hand-written Naive Bayes classifier (`TextClassifier`) screens each post body for toxic wording and rejects the post before it is saved.
 * **Cloudinary Integration**: Fast and secure image uploads for post attachments.
 * **Personalized Profile & Dashboard**: Keep track of user posts, saved articles, and verified student status.
 
@@ -17,7 +17,7 @@ CampusConnect is a modern, feature-rich Android application designed as a social
 * **UI Framework**: Jetpack Compose (Modern Declarative UI)
 * **Backend**: Firebase Firestore (NoSQL database) & Firebase Auth (Authentication)
 * **Image Hosting**: Cloudinary API
-* **Machine Learning**: TensorFlow Lite for text classification/toxicity checks
+* **Machine Learning**: Naive Bayes text classifier in plain Kotlin, with no external model file
 * **Async & State Flow**: Kotlin Coroutines & StateFlow (MVVM architecture)
 * **Image Loading**: Coil
 
@@ -27,7 +27,7 @@ CampusConnect is a modern, feature-rich Android application designed as a social
 app/src/main/java/com/example/campusconnect1/
 ├── data/
 │   └── model/             # Data Models (Post, Comment, Group, User, UiState)
-├── ml/                    # TensorFlow Lite text classification helpers
+├── ml/                    # Naive Bayes toxicity classifier
 ├── presentation/
 │   ├── components/        # Reusable UI widgets (ModernPostCard, PostCard, BottomBar)
 │   ├── group/             # Group screen & ViewModels
